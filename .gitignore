@@ -2,6 +2,5 @@
 __pycache__/
 *.egg-info/
 *.db
-results/
 .pytest_cache/
 *-keys.json

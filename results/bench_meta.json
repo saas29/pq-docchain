@@ -1,0 +1,14 @@
+{
+  "trials": 100,
+  "blocks": 200,
+  "python": "3.11.9",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+  "os": "Windows-10-10.0.26300-SP0",
+  "backends": {
+    "ML-DSA-44": "dilithium-py",
+    "ML-DSA-65": "dilithium-py",
+    "ML-DSA-87": "dilithium-py",
+    "ECDSA-P256": "cryptography"
+  },
+  "date": "2026-12-10T09:43:58.467022+00:00"
+}
