@@ -127,17 +127,23 @@ def test_same_index_different_block_not_reported_as_known(cl):
 # ---------- partition / catch-up ----------
 def test_down_node_catches_up_via_sync(cl):
     cl.net.down.add("node2")
-    for k in range(3):
-        cl.submit(0, f"p{k}"); assert cl.propose(cl.turn()).status_code in (200, 409)
-    # proposals may stall when it is node2's turn; push what we can
-    h = cl.heights()
-    assert h[0] == h[1] and h[2] == 1
+    cl.submit(0, "p0"); assert cl.propose(1).status_code == 200   # block 1 by node1; node2 misses it
+    assert cl.heights() == [2, 2, 1]
     cl.net.down.clear()
     r = cl.c(2).post("/sync")
-    assert r.status_code == 200 and r.json()["added"] == h[0] - 1
+    assert r.status_code == 200 and r.json()["added"] == 1
     assert converged(cl) and cl.chain(2).validate_chain()
 
 
+def test_turn_node_syncs_before_proposing(cl):
+    """M2 decision: a node asked to propose first catches up from peers, then proposes on its turn."""
+    cl.net.down.add("node2")
+    cl.submit(0, "p0"); assert cl.propose(1).status_code == 200
+    cl.net.down.clear()
+    cl.submit(2, "p1")
+    r = cl.propose(2)
+    assert r.status_code == 200, r.text
+    assert converged(cl) and cl.heights() == [3, 3, 3]
 
 
 def test_sync_endpoint_idempotent(cl):
@@ -262,7 +268,6 @@ def _make_node1_behind_then_node0_proposes(cl):
     cl.submit(0, "b3")
 
 
-@pytest.mark.xfail(strict=True, reason="M1: proposer holds lock during broadcast; behind peer calls back /chain -> hang (30 s httpx timeout in real run)")
 def test_behind_peer_does_not_deadlock_proposer_broadcast(cl):
     """node1 missed node2's block. When node0 proposes block 3 and broadcasts, node1 (behind) pulls
     GET /chain from node0 (its first peer) while node0 still holds its own lock inside /propose.
@@ -273,7 +278,6 @@ def test_behind_peer_does_not_deadlock_proposer_broadcast(cl):
     assert converged(cl)
 
 
-@pytest.mark.xfail(strict=True, reason="M2: propose does not sync first; stale node answers 409 until /sync is called manually")
 def test_behind_next_proposer_needs_no_manual_sync(cl):
     """node2 missed block 1 (node1's) and is next in turn: it should catch up itself, not 409 until someone calls /sync."""
     cl.net.down.add("node2")

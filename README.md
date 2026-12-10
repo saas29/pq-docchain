@@ -24,13 +24,19 @@ To use the reference C implementation instead, install the native
 
 ## Use
 
+All commands are run from the repository root with the virtualenv active.
+
 ```
-python -m pqchain.crypto_utils          # self-test of ML-DSA-44/65/87 and ECDSA-P256
-pytest -q                               # test suite
-python -m pqchain.node --db ledger.db --keyfile node-keys.json --port 8000
+python -m pqchain.crypto_utils          # self-test: ML-DSA-44/65/87 and ECDSA-P256
+pytest -q                               # test suite (about 1-2 minutes on the pure-Python backend)
+python scripts/demo_tamper.py           # tamper-detection demo (transcript example), exit code 0 = pass
+python scripts/run_cluster.py           # 3-node round-robin PoA check on ports 8101-8103
+python -m pqchain.benchmark             # writes results/ (about 2 minutes)
+python -m pqchain.node --db ledger.db --keyfile node-keys.json --port 8000   # single-node API
 ```
 
-API docs at `http://127.0.0.1:8000/docs`. Example flow:
+`node-keys.json` (the node's private signing key) is created on first start; keep it private. API docs at
+`http://127.0.0.1:8000/docs`. Example flow against a running node (`transcript.pdf` is any file you have):
 
 ```
 curl -F file=@transcript.pdf -F doc_id=alice-2026 http://127.0.0.1:8000/submit
@@ -42,9 +48,10 @@ curl -F file=@transcript.pdf http://127.0.0.1:8000/verify/unknown        # 404 "
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /submit` (multipart `file`, `doc_id`, optional `metadata` JSON) | hash the document, queue a transaction (duplicate `doc_id` -> 409) |
-| `POST /propose` | build, sign and append a block from pending transactions |
+| `POST /submit` (multipart `file`, `doc_id`, optional `metadata` JSON) | hash the document, queue a transaction (duplicate `doc_id` -> 409; `doc_id` is whitespace-stripped, case-sensitive) |
+| `POST /propose` | build, sign and append a block from pending transactions, broadcast to peers |
 | `POST /receive_block` (JSON block) | validate a peer's block and append it |
+| `POST /receive_tx`, `POST /sync`, `GET /status` | cluster mode: tx gossip, catch-up from peers, height/turn |
 | `POST /verify/{doc_id}` (multipart `file`) | compare the document with the ledger and re-check the containing block and links (`?full=true` re-verifies every signature) |
 | `GET /verify/{doc_id}` | ledger record and chain validity, no document |
 | `GET /chain?start=N` | blocks from index N |
@@ -57,5 +64,8 @@ root), `blockchain.py` (validation rules), `mempool.py`, `store.py` (append-only
 proposer_pubkey}`; the signature is over the raw block-hash bytes; the Merkle tree promotes odd
 nodes instead of duplicating them.
 
-## Status
-MVP (single node). Multi-node PoA, benchmark, tamper demo and report come next. MIT licence.
+## Report
+Results, threat model, limits and related work: [docs/REPORT.md](docs/REPORT.md). Benchmark data: `results/`.
+The write endpoints have no authentication; run the node on localhost only (the default).
+
+MIT licence.

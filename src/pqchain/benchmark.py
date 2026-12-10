@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import platform
 import statistics
@@ -52,10 +53,16 @@ def bench_primitives(scheme: str, n: int) -> dict:
     verify = _time_calls(lambda: crypto_utils.verify(pk, MSG, sig, scheme), n)
     assert crypto_utils.verify(pk, MSG, sig, scheme)
     ms = lambda xs: (1000 * statistics.fmean(xs), 1000 * statistics.pstdev(xs))
+    if scheme == crypto_utils.ECDSA_SCHEME:  # DER (r,s) length varies per signature: sample it (untimed)
+        sizes = [len(crypto_utils.sign(sk, MSG, scheme)) for _ in range(n)]
+    else:
+        sizes = [len(sig)]
     row = {"scheme": scheme, "backend": crypto_utils.backend_name(scheme), "trials": n,
-           "pk_bytes": len(pk), "sig_bytes": len(sig)}
+           "pk_bytes": len(pk), "sig_bytes": max(sizes), "sig_bytes_min": min(sizes)}
     for name, xs in (("keygen", keygen), ("sign", sign), ("verify", verify)):
         row[f"{name}_ms_mean"], row[f"{name}_ms_std"] = ms(xs)
+        row[f"{name}_ms_median"] = 1000 * statistics.median(xs)
+        row[f"{name}_ms_p95"] = 1000 * sorted(xs)[min(len(xs) - 1, math.ceil(0.95 * len(xs)) - 1)]
     return row
 
 
@@ -96,15 +103,17 @@ def write_outputs(rows: list[dict], meta: dict, out: str) -> None:
         w.writeheader()
         w.writerows(rows)
     json.dump(meta, open(os.path.join(out, "bench_meta.json"), "w"), indent=2)
-    head = ("| Scheme | Backend | keygen ms | sign ms | verify ms | pk B | sig B | "
-            "ledger B/block | block validation ms |")
-    lines = [head, "|" + "---|" * 9]
+    head = ("| Scheme | Backend | keygen ms | sign ms mean ± sd | sign median | sign p95 | "
+            "verify ms mean ± sd | verify median | verify p95 | pk B | sig B | ledger B/block | block validation ms |")
+    lines = [head, "|" + "---|" * 13]
     for r in rows:
+        sig = f"{r['sig_bytes']}" if r["sig_bytes_min"] == r["sig_bytes"] else f"{r['sig_bytes_min']}-{r['sig_bytes']}"
         lines.append(f"| {r['scheme']} | {r['backend']} | {r['keygen_ms_mean']:.2f} ± {r['keygen_ms_std']:.2f} | "
-                     f"{r['sign_ms_mean']:.2f} ± {r['sign_ms_std']:.2f} | {r['verify_ms_mean']:.2f} ± {r['verify_ms_std']:.2f} | "
-                     f"{r['pk_bytes']} | {r['sig_bytes']} | {r['bytes_per_block']:.0f} | {r['block_validation_ms_avg']:.2f} |")
+                     f"{r['sign_ms_mean']:.2f} ± {r['sign_ms_std']:.2f} | {r['sign_ms_median']:.2f} | {r['sign_ms_p95']:.2f} | "
+                     f"{r['verify_ms_mean']:.2f} ± {r['verify_ms_std']:.2f} | {r['verify_ms_median']:.2f} | {r['verify_ms_p95']:.2f} | "
+                     f"{r['pk_bytes']} | {sig} | {r['bytes_per_block']:.0f} | {r['block_validation_ms_avg']:.2f} |")
     note = (f"\nN={meta['trials']} trials per primitive, M={meta['blocks']} blocks (1 tx each). "
-            f"Python {meta['python']}, {meta['cpu']}. Times are mean ± population stdev. "
+            f"Python {meta['python']}, {meta['cpu']}. Times are mean ± population stdev, median and 95th percentile. ECDSA signature length varies (DER), shown as a range over N signatures. "
             f"Ledger B/block = canonical-JSON size of each stored block (total / M); the CSV also has "
             f"the SQLite file growth, which is page-granular.\n")
     open(os.path.join(out, "bench.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n" + note)
