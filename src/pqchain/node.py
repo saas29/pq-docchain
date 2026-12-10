@@ -150,7 +150,7 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
         except ValueError as e:
             raise HTTPException(400, str(e))
         with lock:
-            if b.index < len(chain.chain) and chain.chain[b.index].block_hash == b.block_hash:
+            if b.index < len(chain.chain) and chain.chain[b.index] == b:
                 return {"status": "already known", "index": b.index, "block_hash": b.block_hash}
             if b.index > len(chain.chain):  # we are behind: catch up first
                 for peer in peers:
@@ -160,7 +160,7 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
                         continue
                     if b.index <= len(chain.chain):
                         break
-                if b.index < len(chain.chain) and chain.chain[b.index].block_hash == b.block_hash:
+                if b.index < len(chain.chain) and chain.chain[b.index] == b:
                     return {"status": "already known", "index": b.index, "block_hash": b.block_hash}
             try:
                 chain.add_block(b)
