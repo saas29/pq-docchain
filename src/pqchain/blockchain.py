@@ -6,7 +6,8 @@ Validation of a block (all must pass, otherwise ``InvalidBlockError`` and nothin
      under ``proposer_pubkey``.
   3. ``prev_hash`` equals the hash of the local tip (and ``index`` is tip + 1).
   4. ``merkle_root`` equals the root recomputed from the included transactions.
-  5. PoA: ``proposer_pubkey`` is in the authorised set.
+  5. PoA: ``proposer_pubkey`` is in the authorised set (and, with ``round_robin=True``, equals
+     ``authorized[index % n]``).
   6. Any failure rejects and discards; any success appends.
 Extra rules from PLAN section 4: transaction shape, at most ``max_tx_per_block`` txs, no
 duplicate ``doc_id`` (within a block or across the chain), timestamp must be valid ISO-8601,
@@ -54,9 +55,10 @@ class Blockchain:
     def __init__(self, authorized=(), scheme: str = crypto_utils.DEFAULT_SCHEME,
                  max_tx_per_block: int = 10, clock_skew: timedelta = timedelta(minutes=5),
                  store=None, clock: Optional[Callable[[], datetime]] = None,
-                 blocks: Optional[list] = None):
+                 blocks: Optional[list] = None, round_robin: bool = False):
         self.authorized: list[bytes] = [bytes(k) for k in authorized]
         self.scheme = scheme
+        self.round_robin = round_robin
         self.max_tx_per_block = max_tx_per_block
         self.clock_skew = clock_skew
         self.store = store
@@ -86,6 +88,10 @@ class Blockchain:
     def find_document(self, doc_id: str) -> Optional[str]:
         hit = self.locate(doc_id)
         return hit[1]["hash"] if hit else None
+
+    def expected_proposer(self, index: int) -> Optional[bytes]:
+        """Round-robin proposer for the block at ``index``: ``authorized[index % n]``."""
+        return self.authorized[index % len(self.authorized)] if self.authorized else None
 
     # ---- validation ----
     def _check_txs(self, b: Block) -> None:
@@ -130,6 +136,8 @@ class Blockchain:
         # rule 5: PoA authorised proposer
         if bytes(b.proposer_pubkey) not in self.authorized:
             raise InvalidBlockError("rule 5: proposer not authorised")
+        if self.round_robin and bytes(b.proposer_pubkey) != self.expected_proposer(b.index):
+            raise InvalidBlockError("rule 5: not this proposer's turn (round-robin)")
         # extra rules
         self._check_txs(b)
         for t in b.transactions:
