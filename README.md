@@ -1,3 +1,61 @@
 # pqchain
 
-Post-quantum (ML-DSA) blockchain for document integrity. README completed in step 5.
+A minimal **post-quantum blockchain for document integrity**. Every block is signed with
+ML-DSA (NIST FIPS 204, a.k.a. Dilithium) instead of ECDSA. The ledger stores SHA-256 hashes of
+documents (never the documents) and is tamper-evident. Consensus is Proof-of-Authority with an
+authorised-proposer set. This is a learning/portfolio build, not novel research.
+
+## Setup
+
+Requires Python 3.11+.
+
+```
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev,bench]"
+```
+
+### Signature backend
+By default the pure-Python `dilithium-py` backend is used: no native dependencies, slower than C.
+To use the reference C implementation instead, install the native
+[liboqs](https://github.com/open-quantum-safe/liboqs) library (needs CMake and a C compiler), then
+`pip install -e ".[oqs]"`. liboqs is picked automatically when importable; force a backend with
+`PQCHAIN_BACKEND=purepy` or `oqs`. Details and why: [docs/ENV.md](docs/ENV.md).
+
+## Use
+
+```
+python -m pqchain.crypto_utils          # self-test of ML-DSA-44/65/87 and ECDSA-P256
+pytest -q                               # test suite
+python -m pqchain.node --db ledger.db --keyfile node-keys.json --port 8000
+```
+
+API docs at `http://127.0.0.1:8000/docs`. Example flow:
+
+```
+curl -F file=@transcript.pdf -F doc_id=alice-2026 http://127.0.0.1:8000/submit
+curl -X POST http://127.0.0.1:8000/propose
+curl -F file=@transcript.pdf http://127.0.0.1:8000/verify/alice-2026     # "verified"
+curl -F file=@altered.pdf    http://127.0.0.1:8000/verify/alice-2026     # "tampered"
+curl -F file=@transcript.pdf http://127.0.0.1:8000/verify/unknown        # 404 "not found"
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /submit` (multipart `file`, `doc_id`, optional `metadata` JSON) | hash the document, queue a transaction (duplicate `doc_id` -> 409) |
+| `POST /propose` | build, sign and append a block from pending transactions |
+| `POST /receive_block` (JSON block) | validate a peer's block and append it |
+| `POST /verify/{doc_id}` (multipart `file`) | compare the document with the ledger and re-check the containing block and links (`?full=true` re-verifies every signature) |
+| `GET /verify/{doc_id}` | ledger record and chain validity, no document |
+| `GET /chain?start=N` | blocks from index N |
+
+## Layout
+
+`src/pqchain/`: `crypto_utils.py` (signature schemes), `block.py` (block, canonical JSON, Merkle
+root), `blockchain.py` (validation rules), `mempool.py`, `store.py` (append-only SQLite),
+`node.py` (FastAPI). Design notes: header hash covers `{index, timestamp, prev_hash, merkle_root,
+proposer_pubkey}`; the signature is over the raw block-hash bytes; the Merkle tree promotes odd
+nodes instead of duplicating them.
+
+## Status
+MVP (single node). Multi-node PoA, benchmark, tamper demo and report come next. MIT licence.
