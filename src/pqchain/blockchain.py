@@ -101,8 +101,8 @@ class Blockchain:
         for t in b.transactions:
             if not (isinstance(t, dict) and set(t) == TX_FIELDS):
                 raise InvalidBlockError("malformed transaction")
-            if not (isinstance(t["doc_id"], str) and t["doc_id"]):
-                raise InvalidBlockError("bad doc_id")
+            if not (isinstance(t["doc_id"], str) and t["doc_id"] and t["doc_id"] == t["doc_id"].strip()):
+                raise InvalidBlockError("bad doc_id (empty or surrounding whitespace)")
             if not (isinstance(t["hash"], str) and _HEX64.match(t["hash"])):
                 raise InvalidBlockError("bad document hash")
             if not isinstance(t["metadata"], dict):
@@ -152,8 +152,11 @@ class Blockchain:
         ts, prev_ts = parse_ts(b.timestamp), parse_ts(prev.timestamp)
         if ts < prev_ts:
             raise InvalidBlockError("timestamp earlier than previous block")
-        if check_clock and abs(ts - self._clock()) > self.clock_skew:
+        now = self._clock()
+        if check_clock and abs(ts - now) > self.clock_skew:
             raise InvalidBlockError("timestamp outside allowed clock skew")
+        if not check_clock and ts - now > self.clock_skew:  # sync path: old blocks fine, future ones not
+            raise InvalidBlockError("timestamp too far in the future")
 
     def add_block(self, block: Block, check_clock: bool = True) -> bool:
         """Validate and append. Returns True; raises InvalidBlockError (chain untouched) on failure.

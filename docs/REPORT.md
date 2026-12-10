@@ -76,11 +76,11 @@ The 3-node cluster check (`python scripts/run_cluster.py`) additionally shows al
 
 - **Compromise of an authorised proposer key.** That key can sign any history going forward; an attacker holding it can also rewrite old blocks (re-hash and re-sign the suffix). Key custody and rotation are out of scope; `validate_chain` uses the *current* authorised set for all heights, so adding or removing a key later retroactively changes what is valid.
 - **Tail truncation.** Deleting the newest rows of `ledger.db` leaves a shorter, valid chain. A single node has no external anchor; multiple nodes (the cluster) or periodically publishing the tip hash fix it.
-- **No authentication on write endpoints** (`/submit`, `/receive_tx`, `/propose`): anyone who can reach the port can register a `doc_id` first (squatting), force block production, or send large bodies. The CLI binds to 127.0.0.1 by default. Fine for a local demo; not for deployment.
-- **`doc_id` is not normalised:** `Q1`, `q1` and `q1 ` are distinct ids, which allows look-alike ids.
+- **No authentication and no body-size limits on write endpoints** (`/submit`, `/receive_tx`, `/propose`; F3): anyone who can reach the port can register a `doc_id` first (squatting), force block production, or send large bodies. The CLI binds to 127.0.0.1 by default. Fine for a local demo; not for deployment.
+- **`doc_id` normalisation is minimal:** surrounding whitespace is stripped, but ids are case-sensitive and not Unicode-normalised, so `Q1` and `q1` (or visually similar Unicode ids) are distinct, which allows look-alike ids.
 - **The ledger proves a hash existed at block time, not who submitted it or that the document is genuine.** Issuer identity (who is allowed to register transcripts) is not modelled. Block time is trustworthy only within the 5-minute clock-skew bound and only as far as the authorised proposers' clocks are.
 - **Hash guessing:** a hash of a short or predictable document can be brute-forced from the ledger. Registering a salted hash or hash of a signed document avoids this; not implemented.
-- **Availability and liveness:** a crashed proposer stalls round-robin; there is no view change. No P2P discovery.
+- **Availability and liveness (M3, M4):** a crashed or idle proposer stalls round-robin; there is no view change, and equivocation forks never heal. No P2P discovery.
 - **Pure-Python crypto:** `dilithium-py` is not constant-time or audited; it is for learning, not production use.
 
 Issues found in review and fixed during the build: a NaN-valued transaction metadata field could permanently break the node's `/chain` endpoint (now rejected everywhere), and a peer could backdate a transaction's reported time (the verdict now reports block time; gossiped timestamps must be within clock skew).
@@ -134,6 +134,14 @@ python scripts/run_cluster.py              # 3-node PoA check on ports 8101-8103
 
 ## 9. Limitations and next steps
 
-Known multi-node limits from Angela's review (`docs/REVIEW-multinode.md`, open): a proposer that broadcasts to a peer that is behind can block until the 30 s HTTP timeout (M1); a node that missed a block cannot propose on its own turn until `/sync` is called (M2); the chain stalls if the node whose turn it is has no pending transaction (M3); there is no fork healing (M4).
+Known limits (from Angela's reviews, `docs/REVIEW-mvp.md` and `docs/REVIEW-multinode.md`):
+
+- **M3, stall:** with strict round-robin, if the node whose turn it is has no pending transaction nobody proposes, and the chain waits (no empty blocks, no turn skipping).
+- **M4, no fork healing:** an authorised proposer that signs two different blocks at the same height (equivocation) splits the nodes; there is no fork choice or reconciliation, so the split persists.
+- **F3, no authentication or body limits** on the write endpoints; **F4, tail-row deletion** is undetected by a single node.
+- **Fixed authorised set (decision):** the set of authorised proposer keys is fixed for the life of a chain; there is no key rotation or revocation, and `validate_chain` applies the current set to every height.
+- **dilithium-py backend:** the numbers and the demo run on pure-Python ML-DSA; the liboqs path is implemented but untested here because it needs a C compiler and CMake.
+
+Fixed during the build and covered by tests: M1 (the proposer used to hold its lock while broadcasting, so a behind peer calling back for the chain could hang; broadcasts now happen after the lock is released and sync never holds the lock on the network), M2 (a node now syncs from peers before deciding whether it is its turn), F5 (`doc_id` has surrounding whitespace stripped; ids remain case-sensitive, so `Q1` and `q1` are different ids), and the sync path now also rejects blocks dated more than the clock skew in the future.
 
 Not done: liboqs timings (needs the native library), Falcon/SLH-DSA comparison, hybrid ECDSA+ML-DSA signatures, a web upload form, authentication, key rotation, and storing the proposer key once instead of per block.

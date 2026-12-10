@@ -2,7 +2,7 @@
 
 Reviewed commits 0–5 (HEAD f0a1c1d), backend dilithium-py. Method: reran suite, mutation check, read all of `src/pqchain`, probed the API with crafted input.
 
-**Verdict: FAIL on one blocker (F1). Everything else passes; fix F1 and the MVP is done.**
+**Final verdict (updated after fixes, commit 8d8d1f5): PASS. MVP done.** F1 and F2 fixed; xfail markers removed and all four repros pass. Full suite now 149 passed, 1 skipped, 3 xfailed (the xfails are the open multi-node findings M1-M3, see REVIEW-multinode.md). Original verdict was FAIL on F1; F3-F6 remain as documented limits (F3/F4 go to the report threat model, F5/F6 decided by god).
 
 ## Results
 - Suite: 125 passed, 1 skipped (matches Dwight), plus `tests/test_review_findings.py` (1 pass, 4 expected-fail repros of F1/F2). Run takes ~75 s (pure-Python ML-DSA).

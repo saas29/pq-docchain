@@ -53,6 +53,9 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
         except ValueError:
             raise HTTPException(400, "metadata must be finite JSON (no NaN/Infinity)")
         digest = hashlib.sha256(await file.read()).hexdigest()
+        doc_id = doc_id.strip()  # F5: surrounding whitespace is ignored; ids stay case-sensitive
+        if not doc_id:
+            raise HTTPException(400, "doc_id must not be empty")
         with lock:
             if chain.find_document(doc_id) is not None:
                 raise HTTPException(409, f"doc_id {doc_id!r} is already on the ledger")
@@ -93,27 +96,31 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
     def sync_from(peer: str) -> int:
         """Catch up: fetch blocks after our tip from ``peer`` and append them. Returns blocks added."""
         added = 0
+        r = http.get(f"{peer}/chain", params={"start": len(chain.chain)})  # network I/O: no lock held
+        if r.status_code != 200:
+            return 0
         with lock:
-            r = http.get(f"{peer}/chain", params={"start": len(chain.chain)})
-            if r.status_code != 200:
-                return 0
             for d in r.json()["chain"]:
                 b = Block.from_dict(d)
                 if b.index != len(chain.chain):
                     continue
-                chain.add_block(b, check_clock=False)
+                chain.add_block(b, check_clock=False)  # future-dated blocks are still rejected
                 mempool.remove(t["doc_id"] for t in b.transactions)
                 added += 1
         return added
 
-    @app.post("/sync")
-    def sync():
+    def sync_all() -> int:
         total = 0
         for peer in peers:
             try:
                 total += sync_from(peer)
             except Exception:
-                continue
+                continue  # peer down or sent bad data
+        return total
+
+    @app.post("/sync")
+    def sync():
+        total = sync_all()
         return {"added": total, "length": len(chain.chain), "tip": chain.tip.block_hash}
 
     @app.get("/status")
@@ -127,7 +134,9 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
 
     @app.post("/propose")
     def propose():
-        """Build, sign and append a block from pending transactions."""
+        """Build, sign and append a block from pending transactions, then broadcast it."""
+        if round_robin and peers:
+            sync_all()  # M2: catch up before deciding whose turn it is (no lock held while on the network)
         with lock:
             txs = mempool.get_pending(chain.max_tx_per_block)
             if not txs:
@@ -146,12 +155,13 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
             except InvalidBlockError as e:
                 raise HTTPException(409, f"own block rejected: {e}")
             mempool.remove(t["doc_id"] for t in txs)
-            for peer in peers:
-                try:
-                    http.post(f"{peer}/receive_block", json=b.to_dict())
-                except Exception:
-                    pass  # peer down: it catches up later via /sync
-            return {"status": "proposed", "block": b.to_dict()}
+            block_dict = b.to_dict()
+        for peer in peers:  # M1: broadcast after releasing the lock, so a behind peer can call /chain back
+            try:
+                http.post(f"{peer}/receive_block", json=block_dict)
+            except Exception:
+                pass  # peer down: it catches up later via /sync
+        return {"status": "proposed", "block": block_dict}
 
     @app.post("/receive_block")
     def receive_block(body: dict = Body(...)):
@@ -160,19 +170,17 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
             b = Block.from_dict(body)
         except ValueError as e:
             raise HTTPException(400, str(e))
+        if b.index > len(chain.chain):  # we are behind: catch up first (no lock held on the network)
+            for peer in peers:
+                try:
+                    sync_from(peer)
+                except Exception:
+                    continue
+                if b.index <= len(chain.chain):
+                    break
         with lock:
             if b.index < len(chain.chain) and chain.chain[b.index] == b:
                 return {"status": "already known", "index": b.index, "block_hash": b.block_hash}
-            if b.index > len(chain.chain):  # we are behind: catch up first
-                for peer in peers:
-                    try:
-                        sync_from(peer)
-                    except Exception:
-                        continue
-                    if b.index <= len(chain.chain):
-                        break
-                if b.index < len(chain.chain) and chain.chain[b.index] == b:
-                    return {"status": "already known", "index": b.index, "block_hash": b.block_hash}
             try:
                 chain.add_block(b)
             except InvalidBlockError as e:
@@ -209,12 +217,14 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
 
     @app.post("/verify/{doc_id}")
     async def verify_document(doc_id: str, file: UploadFile = File(...), full: bool = False):
+        doc_id = doc_id.strip()
         h = hashlib.sha256(await file.read()).hexdigest()
         return _respond(_verdict(doc_id, h, full))
 
     @app.get("/verify/{doc_id}")
     def lookup(doc_id: str, full: bool = False):
         """Ledger record and chain validity for ``doc_id`` without a document."""
+        doc_id = doc_id.strip()
         return _respond(_verdict(doc_id, None, full))
 
     @app.get("/chain")

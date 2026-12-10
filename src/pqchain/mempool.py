@@ -21,8 +21,9 @@ class Mempool:
     def add_transaction(self, doc_hash: str, doc_id: str, metadata: dict | None = None,
                         timestamp: str | None = None) -> dict:
         """Queue ``{doc_id, hash, timestamp, metadata}``. Duplicate pending doc_id raises."""
-        if not isinstance(doc_id, str) or not doc_id:
+        if not isinstance(doc_id, str) or not doc_id.strip():
             raise ValueError("doc_id must be a non-empty string")
+        doc_id = doc_id.strip()  # whitespace-insensitive, case-sensitive
         if not isinstance(doc_hash, str) or not _HEX64.match(doc_hash):
             raise ValueError("doc_hash must be 64 lowercase hex characters (SHA-256)")
         if metadata is not None and not isinstance(metadata, dict):
