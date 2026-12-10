@@ -22,6 +22,10 @@ from .mempool import DuplicateDocumentError, Mempool
 from .store import Store
 
 
+def _reject_constant(name: str):
+    raise ValueError(f"non-finite number {name} not allowed")
+
+
 def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=None,
                scheme: str = crypto_utils.DEFAULT_SCHEME, max_tx_per_block: int = 10,
                peers=(), round_robin: bool = False, http=None) -> FastAPI:
@@ -45,9 +49,9 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
     async def submit(file: UploadFile = File(...), doc_id: str = Form(...), metadata: str = Form("{}")):
         """Hash an uploaded document and queue the transaction. The document is not stored."""
         try:
-            meta = json.loads(metadata)
+            meta = json.loads(metadata, parse_constant=_reject_constant)
         except ValueError:
-            raise HTTPException(400, "metadata must be JSON")
+            raise HTTPException(400, "metadata must be finite JSON (no NaN/Infinity)")
         digest = hashlib.sha256(await file.read()).hexdigest()
         with lock:
             if chain.find_document(doc_id) is not None:
@@ -68,6 +72,13 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
     @app.post("/receive_tx", status_code=202)
     def receive_tx(tx: dict = Body(...)):
         """Accept a pending transaction gossiped by a peer (no re-gossip)."""
+        ts = tx.get("timestamp")
+        try:
+            from .blockchain import parse_ts
+            if abs(parse_ts(ts) - datetime.now(timezone.utc)) > chain.clock_skew:
+                raise InvalidBlockError("timestamp outside allowed clock skew")
+        except InvalidBlockError as e:
+            raise HTTPException(400, f"bad transaction timestamp: {e}")
         with lock:
             if chain.find_document(tx.get("doc_id", "")) is not None:
                 return {"status": "already on ledger"}
@@ -179,7 +190,7 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
             chain_ok = chain.validate_chain() if full else (
                 chain.links_intact() and chain.validate_block_at(block.index))
             info = {"doc_id": doc_id, "block_index": block.index, "block_hash": block.block_hash,
-                    "recorded_at": tx["timestamp"], "chain_valid": chain_ok}
+                    "recorded_at": block.timestamp, "submitted_at": tx["timestamp"], "chain_valid": chain_ok}
             if not chain_ok:
                 return 200, {**info, "status": "tampered",
                              "message": "ledger failed validation: the recorded block or chain was altered"}
@@ -190,7 +201,7 @@ def create_app(db_path: str, public_key: bytes, private_key: bytes, authorized=N
                 return 200, {**info, "status": "tampered",
                              "message": "document does not match the recorded hash (tampered or wrong id)"}
             return 200, {**info, "status": "verified",
-                         "message": f"verified, unaltered since {tx['timestamp']}"}
+                         "message": f"verified, unaltered since {block.timestamp} (block time)"}
 
     def _respond(code_body):
         from fastapi.responses import JSONResponse

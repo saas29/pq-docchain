@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from . import crypto_utils
-from .block import Block, merkle_root
+from .block import Block, canonical_json, merkle_root
 
 GENESIS_TIMESTAMP = "1970-01-01T00:00:00+00:00"
 ZERO_HASH = "00" * 32
@@ -107,6 +107,11 @@ class Blockchain:
                 raise InvalidBlockError("bad document hash")
             if not isinstance(t["metadata"], dict):
                 raise InvalidBlockError("bad metadata")
+            try:
+                canonical_json(t)  # rejects NaN/Infinity and non-JSON values
+            except (ValueError, TypeError) as e:
+                raise InvalidBlockError(f"transaction is not canonical JSON: {e}") from e
+            parse_ts(t["timestamp"])  # must be valid ISO-8601; the trusted time is the block timestamp
             if t["doc_id"] in seen:
                 raise InvalidBlockError(f"duplicate doc_id {t['doc_id']!r} in block")
             seen.add(t["doc_id"])
@@ -130,7 +135,8 @@ class Blockchain:
         # rule 3: chain link
         if b.prev_hash != prev.block_hash:
             raise InvalidBlockError("rule 3: prev_hash does not match tip")
-        # rule 4: merkle root
+        # rule 4: merkle root (transactions must be canonical-serialisable first)
+        self._check_txs(b)
         if b.merkle_root != merkle_root(b.transactions):
             raise InvalidBlockError("rule 4: merkle_root mismatch")
         # rule 5: PoA authorised proposer

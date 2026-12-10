@@ -39,7 +39,7 @@ def verify(chain: Blockchain, doc_id: str, document: bytes) -> tuple[str, str]:
         return "tampered", "ledger failed validation"
     if hashlib.sha256(document).hexdigest() != tx["hash"]:
         return "tampered", "document hash differs from the recorded hash"
-    return "verified", f"unaltered since {tx['timestamp']}"
+    return "verified", f"unaltered since {block.timestamp} (block time)"
 
 
 def check(label: str, got: str, want: str, detail: str) -> None:

@@ -1,6 +1,7 @@
 """In-memory pool of pending transactions (FIFO)."""
 from __future__ import annotations
 
+import json
 import re
 import threading
 from datetime import datetime, timezone
@@ -26,6 +27,10 @@ class Mempool:
             raise ValueError("doc_hash must be 64 lowercase hex characters (SHA-256)")
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("metadata must be an object")
+        try:
+            json.dumps(metadata, allow_nan=False)
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"metadata must be finite JSON: {e}") from e
         tx = {"doc_id": doc_id, "hash": doc_hash,
               "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
               "metadata": dict(metadata or {})}
