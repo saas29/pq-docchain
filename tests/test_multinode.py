@@ -201,6 +201,7 @@ def test_sync_does_not_replace_forked_chain(cl):
 
 
 # ---------- liveness / robustness ----------
+@pytest.mark.xfail(strict=False, reason="M3 documents liveness gap: inherent to strict round-robin without empty blocks/skip")
 def test_chain_stalls_when_turn_node_has_no_pending_tx(cl):
     """Gossip failed to reach the proposer-of-the-turn: nobody else may propose, so the tx waits."""
     t = cl.turn()
@@ -210,7 +211,7 @@ def test_chain_stalls_when_turn_node_has_no_pending_tx(cl):
     cl.net.down.clear()
     assert cl.propose(other).status_code == 409        # not my turn
     assert cl.propose(t).json().get("status") == "nothing to propose"
-    assert cl.heights() == [1, 1, 1]                   # documented liveness gap (F-liveness)
+    assert cl.heights() == [2, 2, 2], "tx stuck: chain cannot advance (M3)"
 
 
 
@@ -261,6 +262,7 @@ def _make_node1_behind_then_node0_proposes(cl):
     cl.submit(0, "b3")
 
 
+@pytest.mark.xfail(strict=True, reason="M1: proposer holds lock during broadcast; behind peer calls back /chain -> hang (30 s httpx timeout in real run)")
 def test_behind_peer_does_not_deadlock_proposer_broadcast(cl):
     """node1 missed node2's block. When node0 proposes block 3 and broadcasts, node1 (behind) pulls
     GET /chain from node0 (its first peer) while node0 still holds its own lock inside /propose.
@@ -271,11 +273,13 @@ def test_behind_peer_does_not_deadlock_proposer_broadcast(cl):
     assert converged(cl)
 
 
+@pytest.mark.xfail(strict=True, reason="M2: propose does not sync first; stale node answers 409 until /sync is called manually")
 def test_behind_next_proposer_needs_no_manual_sync(cl):
-    """A node that missed a block and is next in turn should catch up itself, not answer 409 forever."""
-    cl.net.down.add("node1")
-    cl.submit(0, "x1"); assert cl.propose(1).status_code in (200, 409)
+    """node2 missed block 1 (node1's) and is next in turn: it should catch up itself, not 409 until someone calls /sync."""
+    cl.net.down.add("node2")
+    cl.submit(0, "x1"); assert cl.propose(1).status_code == 200
     cl.net.down.clear()
-    cl.submit(0, "x2")
-    r = cl.propose(cl.turn())
-    assert r.status_code == 200, r.text
+    cl.submit(2, "x2")
+    r = cl.propose(2)
+    assert r.status_code == 200, f"{r.status_code} {r.text}"
+    assert converged(cl)
