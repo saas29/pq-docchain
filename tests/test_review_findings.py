@@ -23,14 +23,12 @@ def client(tmp_path, keys):
     return TestClient(A.make_client(tmp_path, keys[0], keys[1]).app, raise_server_exceptions=False)
 
 
-@pytest.mark.xfail(strict=True, reason="F1: NaN in metadata passes /submit, is committed, then /chain and /propose return 500 forever")
 def test_f1_nan_metadata_does_not_brick_node(client):
     r = client.post("/submit", files={"file": ("a", b"q")}, data={"doc_id": "n", "metadata": '{"a":NaN}'})
     client.post("/propose")
     assert r.status_code == 400 or client.get("/chain").status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="F2: /receive_tx accepts any tx timestamp (any JSON type) and it is later reported as 'unaltered since T'")
 @pytest.mark.parametrize("ts", ["not a date", {"a": 1}, "1999-01-01T00:00:00+00:00"])
 def test_f2_receive_tx_rejects_bogus_timestamp(client, ts):
     r = client.post("/receive_tx", json={"doc_id": "x", "hash": "a" * 64, "metadata": {}, "timestamp": ts})

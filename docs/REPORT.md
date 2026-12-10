@@ -134,4 +134,6 @@ python scripts/run_cluster.py              # 3-node PoA check on ports 8101-8103
 
 ## 9. Limitations and next steps
 
+Known multi-node limits from Angela's review (`docs/REVIEW-multinode.md`, open): a proposer that broadcasts to a peer that is behind can block until the 30 s HTTP timeout (M1); a node that missed a block cannot propose on its own turn until `/sync` is called (M2); the chain stalls if the node whose turn it is has no pending transaction (M3); there is no fork healing (M4).
+
 Not done: liboqs timings (needs the native library), Falcon/SLH-DSA comparison, hybrid ECDSA+ML-DSA signatures, a web upload form, authentication, key rotation, and storing the proposer key once instead of per block.
