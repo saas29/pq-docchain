@@ -1,5 +1,10 @@
 # pqchain
 
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-node%20API-009688)
+![Post-Quantum](https://img.shields.io/badge/signatures-ML--DSA%20(FIPS%20204)-purple)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 A minimal **post-quantum blockchain for document integrity**. Every block is signed with
 ML-DSA (NIST FIPS 204, a.k.a. Dilithium) instead of ECDSA. The ledger stores SHA-256 hashes of
 documents (never the documents) and is tamper-evident. Consensus is Proof-of-Authority with an
@@ -68,4 +73,6 @@ nodes instead of duplicating them.
 Results, threat model, limits and related work: [docs/REPORT.md](docs/REPORT.md). Benchmark data: `results/`.
 The write endpoints have no authentication; run the node on localhost only (the default).
 
-MIT licence.
+## License
+
+Released under the [MIT License](LICENSE).
